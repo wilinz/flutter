@@ -7,6 +7,8 @@ name: Build HDR engine (iOS)
 # branch's upstream base.
 
 on:
+  push:
+    branches: [ci-hdr-*]
   workflow_dispatch:
     inputs:
       modes:
@@ -27,7 +29,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        mode: ${{ fromJSON(inputs.modes) }}
+        mode: ${{ fromJSON(inputs.modes || '["release"]') }}
     runs-on: macos-15
     timeout-minutes: 340
     env:
@@ -110,11 +112,11 @@ jobs:
           path: ${{ runner.temp }}/Flutter-ios-${{ matrix.mode }}.tgz
 
   simulator:
-    if: ${{ inputs.simulator }}
+    if: ${{ inputs.simulator || inputs.simulator == null }}
     strategy:
       fail-fast: false
       matrix:
-        mode: ${{ fromJSON(inputs.modes) }}
+        mode: ${{ fromJSON(inputs.modes || '["release"]') }}
     runs-on: macos-15
     timeout-minutes: 340
     env:
