@@ -21,6 +21,10 @@ on:
         description: 'Build only this platform job (macos, ios, iossim, linux, android, windows); empty builds all'
         required: false
         default: ''
+      release:
+        description: 'Publish the engines as this GitHub Release (e.g. hdr-engine-<10-char sha>); empty publishes nothing'
+        required: false
+        default: ''
 
 permissions:
   contents: read
@@ -59,8 +63,11 @@ jobs:
           df -h /
       - uses: actions/checkout@v4
         with: { path: flutter, fetch-depth: 1 }
+      # Restore only: the "Save ccache" step below stores the cache once (actions/cache's own post step saved a second copy of the
+      # same ~0.9 GB under the run's key, against the repository's 10 GB). Caches are scoped to the ref that saved them (a tag run
+      # finds none from earlier tags), so builds that should share them run on one branch (workflow_dispatch, `release` below).
       - name: Restore ccache
-        uses: actions/cache@v4
+        uses: actions/cache/restore@v4
         with:
           path: .ccache
           key: ccache-mac-${{ matrix.mode }}-${{ matrix.cpu }}-${{ github.sha }}
@@ -138,7 +145,7 @@ jobs:
       - uses: actions/checkout@v4
         with: { path: flutter, fetch-depth: 1 }
       - name: Restore ccache
-        uses: actions/cache@v4
+        uses: actions/cache/restore@v4
         with:
           path: .ccache
           key: ccache-ios-${{ matrix.mode }}-${{ github.sha }}
@@ -216,7 +223,7 @@ jobs:
       - uses: actions/checkout@v4
         with: { path: flutter, fetch-depth: 1 }
       - name: Restore ccache
-        uses: actions/cache@v4
+        uses: actions/cache/restore@v4
         with:
           path: .ccache
           key: ccache-iossim-${{ matrix.mode }}-${{ github.sha }}
@@ -461,7 +468,8 @@ jobs:
   # present). A failed or cancelled platform only leaves its own asset out.
   release:
     needs: [macos, ios, iossim, linux, android, windows]
-    if: ${{ always() && startsWith(github.ref, 'refs/tags/') }}
+    # A pushed hdr-engine-* tag, or a manual run on a CI branch naming the release (that run shares the branch's caches).
+    if: ${{ always() && (startsWith(github.ref, 'refs/tags/') || inputs.release != '') }}
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -474,9 +482,10 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          RELEASE: ${{ inputs.release }}
         run: |
           set -euo pipefail
-          tag="$GITHUB_REF_NAME"
+          tag="${RELEASE:-$GITHUB_REF_NAME}"
           mkdir -p release
           shopt -s nullglob
           for dir in artifacts/*/; do
