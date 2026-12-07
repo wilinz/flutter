@@ -48,6 +48,9 @@ jobs:
       CCACHE_DIR: ${{ github.workspace }}/.ccache
       CCACHE_BASEDIR: ${{ github.workspace }}
       CCACHE_MAXSIZE: 1500M
+      # gclient sync unpacks clang afresh each run, so the default mtime check made every compile a miss (run 47901017074: 0 / 5501
+      # with the cache restored); hash the compiler by content instead.
+      CCACHE_COMPILERCHECK: content
       CCACHE_COMPRESS: 'true'
     steps:
       - name: Select Xcode and free disk space
@@ -136,6 +139,9 @@ jobs:
       OUT: ci/ios_${{ matrix.mode }}
       CCACHE_DIR: ${{ github.workspace }}/.ccache
       CCACHE_MAXSIZE: 1500M
+      # gclient sync unpacks clang afresh each run, so the default mtime check made every compile a miss (run 47901017074: 0 / 5501
+      # with the cache restored); hash the compiler by content instead.
+      CCACHE_COMPILERCHECK: content
       CCACHE_COMPRESS: 'true'
     steps:
       - name: Select Xcode and free disk space
@@ -214,6 +220,9 @@ jobs:
       OUT: ci/iossim_${{ matrix.mode }}
       CCACHE_DIR: ${{ github.workspace }}/.ccache
       CCACHE_MAXSIZE: 1500M
+      # gclient sync unpacks clang afresh each run, so the default mtime check made every compile a miss (run 47901017074: 0 / 5501
+      # with the cache restored); hash the compiler by content instead.
+      CCACHE_COMPILERCHECK: content
       CCACHE_COMPRESS: 'true'
     steps:
       - name: Select Xcode and free disk space
