@@ -422,3 +422,39 @@ jobs:
             flutter/engine/src/out/ci/host_release/flutter_windows.dll
             flutter/engine/src/out/ci/host_release/flutter_windows.pdb
           if-no-files-found: error
+
+  # Keeps the engines beyond the artifact retention: every artifact this run uploaded, zipped under its own name,
+  # on the GitHub Release hdr-engine-<10-character sha> (created if missing, assets replaced if present). A failed or
+  # cancelled platform only leaves its own asset out.
+  release:
+    needs: [macos, ios, iossim, linux, android, windows]
+    if: ${{ always() }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+      - name: Publish the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          tag="hdr-engine-${GITHUB_SHA::10}"
+          mkdir -p release
+          shopt -s nullglob
+          for dir in artifacts/*/; do
+            name=$(basename "$dir")
+            (cd "$dir" && zip -qr "$GITHUB_WORKSPACE/release/$name.zip" .)
+          done
+          assets=(release/*.zip)
+          if [ ${#assets[@]} -eq 0 ]; then echo "No artifacts to publish"; exit 0; fi
+          ls -la release
+          if ! gh release view "$tag" >/dev/null 2>&1; then
+            gh release create "$tag" --target "$GITHUB_SHA" --title "HDR engine ${GITHUB_SHA::10}" \
+              --notes "Release engines of ${GITHUB_SHA} (${GITHUB_REF_NAME}), built by ${RUN_URL}. Each asset replaces the matching artifact of a stock Flutter SDK whose engine.version equals this branch's upstream base."
+          fi
+          gh release upload "$tag" "${assets[@]}" --clobber
