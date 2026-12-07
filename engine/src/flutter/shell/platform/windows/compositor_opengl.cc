@@ -380,7 +380,17 @@ bool CompositorOpenGL::PresentExtendedRange(GLuint source_framebuffer,
   // Draw it to the window with the same pixel mapping as a blit.
   gl_->BindFramebuffer(GL_FRAMEBUFFER, kWindowFrameBufferId);
   gl_->Viewport(0, 0, width, height);
+  // The window surface has depth and stencil, and Impeller leaves its last
+  // pass's per-fragment state set unless that pass resolved MSAA. A blit
+  // ignores that state; this draw does not, and a rejected draw leaves the
+  // flip chain's older back buffer on screen (frames alternating while the
+  // picture animates). Reset everything the draw is subject to.
   gl_->Disable(GL_BLEND);
+  gl_->Disable(GL_DEPTH_TEST);
+  gl_->Disable(GL_STENCIL_TEST);
+  gl_->Disable(GL_CULL_FACE);
+  gl_->Disable(GL_DITHER);
+  gl_->ColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
   gl_->UseProgram(present_program_);
   const GLfloat decode = enable_impeller_ ? 1.0f : 0.0f;
   gl_->Uniform1fv(present_scale_location_, 1, &scale);
@@ -391,6 +401,8 @@ bool CompositorOpenGL::PresentExtendedRange(GLuint source_framebuffer,
   gl_->EnableVertexAttribArray(0);
   gl_->VertexAttribPointer(0, 2, GL_FLOAT, GL_FALSE, 0, nullptr);
   gl_->DrawArrays(GL_TRIANGLE_STRIP, 0, 4);
+  gl_->DisableVertexAttribArray(0);
+  gl_->BindBuffer(GL_ARRAY_BUFFER, 0);
   gl_->BindTexture(GL_TEXTURE_2D, 0);
   gl_->UseProgram(0);
   return true;
