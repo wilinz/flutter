@@ -8,6 +8,9 @@ name: Build HDR engine (all platforms)
 on:
   push:
     branches: [ci-hdr-*]
+    # A pushed tag hdr-engine-<10-character sha> (e.g. hdr-engine-5a9b5e92ba) builds that commit and publishes the
+    # engines as the GitHub Release of the same name; branch pushes and manual runs only upload artifacts.
+    tags: [hdr-engine-*]
   workflow_dispatch:
     inputs:
       modes:
@@ -423,12 +426,12 @@ jobs:
             flutter/engine/src/out/ci/host_release/flutter_windows.pdb
           if-no-files-found: error
 
-  # Keeps the engines beyond the artifact retention: every artifact this run uploaded, zipped under its own name,
-  # on the GitHub Release hdr-engine-<10-character sha> (created if missing, assets replaced if present). A failed or
-  # cancelled platform only leaves its own asset out.
+  # On a tag push only: keeps the engines beyond the artifact retention. Every artifact this run uploaded, zipped
+  # under its own name, goes on the GitHub Release named after the tag (created if missing, assets replaced if
+  # present). A failed or cancelled platform only leaves its own asset out.
   release:
     needs: [macos, ios, iossim, linux, android, windows]
-    if: ${{ always() }}
+    if: ${{ always() && startsWith(github.ref, 'refs/tags/') }}
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -443,7 +446,7 @@ jobs:
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
           set -euo pipefail
-          tag="hdr-engine-${GITHUB_SHA::10}"
+          tag="$GITHUB_REF_NAME"
           mkdir -p release
           shopt -s nullglob
           for dir in artifacts/*/; do
@@ -454,7 +457,7 @@ jobs:
           if [ ${#assets[@]} -eq 0 ]; then echo "No artifacts to publish"; exit 0; fi
           ls -la release
           if ! gh release view "$tag" >/dev/null 2>&1; then
-            gh release create "$tag" --target "$GITHUB_SHA" --title "HDR engine ${GITHUB_SHA::10}" \
-              --notes "Release engines of ${GITHUB_SHA} (${GITHUB_REF_NAME}), built by ${RUN_URL}. Each asset replaces the matching artifact of a stock Flutter SDK whose engine.version equals this branch's upstream base."
+            gh release create "$tag" --target "$GITHUB_SHA" --title "$tag" \
+              --notes "Release engines of ${GITHUB_SHA} (tag ${tag}), built by ${RUN_URL}. Each asset replaces the matching artifact of a stock Flutter SDK whose engine.version equals this branch's upstream base."
           fi
           gh release upload "$tag" "${assets[@]}" --clobber
