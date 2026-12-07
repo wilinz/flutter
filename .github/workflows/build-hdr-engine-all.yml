@@ -25,6 +25,10 @@ on:
         description: 'Publish the engines as this GitHub Release (e.g. hdr-engine-<10-char sha>); empty publishes nothing'
         required: false
         default: ''
+      sccache_probe:
+        description: 'Windows: compile one object under a debug-logging sccache, print why it is (not) cached, and stop'
+        required: false
+        default: ''
 
 permissions:
   contents: read
@@ -445,6 +449,23 @@ jobs:
           path: .sccache
           key: sccache-win-release-${{ github.sha }}
           restore-keys: sccache-win-release-
+      - name: sccache probe
+        if: ${{ inputs.sccache_probe != '' && inputs.sccache_probe != null }}
+        working-directory: flutter/engine/src
+        run: |
+          python3 ./flutter/tools/gn --runtime-mode release --no-lto --target-dir ci/host_release --no-rbe \
+            --gn-args "win_compiler_wrapper=\"$SCCACHE_EXE\""
+          ninja -C out/ci/host_release -t commands flutter/fml:fml | grep -m1 'clang-cl.exe.* /c ' > "$RUNNER_TEMP/one.txt"
+          echo "== command"; cat "$RUNNER_TEMP/one.txt"
+          # The same arguments one per line, as the compiler sees them.
+          python3 -c "import shlex,sys; [print(repr(a)) for a in shlex.split(open(sys.argv[1]).read(), posix=False)]" "$RUNNER_TEMP/one.txt"
+          SCCACHE_LOG=debug SCCACHE_ERROR_LOG="$(cygpath -m "$RUNNER_TEMP/sccache.log")" "$SCCACHE_EXE" --start-server
+          cp "$RUNNER_TEMP/one.txt" out/ci/host_release/one.bat
+          (cd out/ci/host_release && cmd //c one.bat) || true
+          "$SCCACHE_EXE" --show-stats
+          "$SCCACHE_EXE" --stop-server || true
+          echo "== sccache log"; grep -iE "parse|input|argument|not cacheable|cannot cache|multiple" "$RUNNER_TEMP/sccache.log" | head -60
+          exit 1
       - name: Build (release)
         working-directory: flutter/engine/src
         run: |
