@@ -169,14 +169,18 @@ sk_sp<DlImage> EmbedderExternalTextureGL::ResolveTextureImpeller(
     }
   });
 
-  if (texture->format != GL_RGBA8) {
-    FML_LOG(ERROR) << "Only support GL_RGBA8 format now";
+  // Half-float textures (GL_RGBA16F_EXT, from Windows FP16 GPU surfaces) keep
+  // their values above 1 for the HDR presentation, as on the Skia path.
+  const bool is_f16 = (texture->format == GL_RGBA16F_EXT);
+  if (texture->format != GL_RGBA8 && !is_f16) {
+    FML_LOG(ERROR) << "Only support GL_RGBA8 and GL_RGBA16F_EXT formats now";
     return nullptr;
   }
 
   impeller::TextureDescriptor desc;
   desc.size = impeller::ISize(texture->width, texture->height);
-  desc.format = impeller::PixelFormat::kR8G8B8A8UNormInt;
+  desc.format = is_f16 ? impeller::PixelFormat::kR16G16B16A16Float
+                       : impeller::PixelFormat::kR8G8B8A8UNormInt;
   switch (texture->target) {
     case GL_TEXTURE_2D:
       desc.type = impeller::TextureType::kTexture2D;
