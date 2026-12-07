@@ -18,6 +18,10 @@ declare_args() {
 
   # Path to the clang toolchain.
   clang_base_path = default_clang_base_path
+
+  # A compiler cache put in front of clang-cl (e.g. "sccache"), as the CI's Windows job sets it; empty (the default)
+  # compiles directly. ccache itself is not supported here (//build/toolchain/ccache.gni).
+  win_compiler_wrapper = ""
 }
 
 import("//build/config/win/visual_studio_version.gni")
@@ -39,6 +43,9 @@ if (use_rbe) {
                   [ "--labels=type=compile,compiler=clang-cl,lang=cpp " ]
   compiler_prefix = string_join(" ", compiler_args)
   asm_prefix = " "
+} else if (win_compiler_wrapper != "") {
+  compiler_prefix = "$win_compiler_wrapper "
+  asm_prefix = ""
 } else {
   compiler_prefix = ""
   asm_prefix = ""

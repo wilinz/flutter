@@ -17,12 +17,17 @@ on:
         description: 'Runtime modes (JSON list)'
         required: true
         default: '["release"]'
+      only:
+        description: 'Build only this platform job (macos, ios, iossim, linux, android, windows); empty builds all'
+        required: false
+        default: ''
 
 permissions:
   contents: read
 
 jobs:
   macos:
+    if: ${{ inputs.only == '' || inputs.only == null || inputs.only == 'macos' }}
     strategy:
       fail-fast: false
       matrix:
@@ -109,6 +114,7 @@ jobs:
           path: ${{ runner.temp }}/FlutterMacOS-${{ matrix.mode }}-${{ matrix.cpu }}.tgz
 
   ios:
+    if: ${{ inputs.only == '' || inputs.only == null || inputs.only == 'ios' }}
     strategy:
       fail-fast: false
       matrix:
@@ -186,6 +192,7 @@ jobs:
           path: ${{ runner.temp }}/Flutter-ios-${{ matrix.mode }}.tgz
 
   iossim:
+    if: ${{ inputs.only == '' || inputs.only == null || inputs.only == 'iossim' }}
     strategy:
       fail-fast: false
       matrix:
@@ -263,6 +270,7 @@ jobs:
           path: ${{ runner.temp }}/Flutter-iossim-${{ matrix.mode }}.tgz
 
   linux:
+    if: ${{ inputs.only == '' || inputs.only == null || inputs.only == 'linux' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 340
     steps:
@@ -315,6 +323,7 @@ jobs:
           if-no-files-found: error
 
   android:
+    if: ${{ inputs.only == '' || inputs.only == null || inputs.only == 'android' }}
     strategy:
       fail-fast: false
       matrix:
@@ -376,10 +385,15 @@ jobs:
           if-no-files-found: error
 
   windows:
+    if: ${{ inputs.only == '' || inputs.only == null || inputs.only == 'windows' }}
     runs-on: windows-2022
     timeout-minutes: 340
     env:
       DEPOT_TOOLS_WIN_TOOLCHAIN: '0'
+      # Every run compiled the whole engine (about 4800 steps, 48-73 min on 4 vCPUs; Defender is not the cause, the image
+      # already excludes C:\ and D:\). sccache in front of clang-cl keeps object files between runs.
+      SCCACHE_DIR: ${{ github.workspace }}\.sccache
+      SCCACHE_CACHE_SIZE: 6G
     defaults:
       run:
         shell: bash
@@ -412,11 +426,27 @@ jobs:
           GCLIENT
           gclient sync --no-history -D --shallow
           df -h
+      - name: Install sccache
+        run: |
+          v=v0.10.0
+          curl -sSfL -o "$RUNNER_TEMP/sccache.zip" "https://github.com/mozilla/sccache/releases/download/$v/sccache-$v-x86_64-pc-windows-msvc.zip"
+          unzip -q -o "$RUNNER_TEMP/sccache.zip" -d "$RUNNER_TEMP"
+          echo "SCCACHE_EXE=$(cygpath -m "$RUNNER_TEMP/sccache-$v-x86_64-pc-windows-msvc/sccache.exe")" >> "$GITHUB_ENV"
+      - name: Restore sccache
+        uses: actions/cache@v4
+        with:
+          path: .sccache
+          key: sccache-win-release-${{ github.sha }}
+          restore-keys: sccache-win-release-
       - name: Build (release)
         working-directory: flutter/engine/src
         run: |
-          python3 ./flutter/tools/gn --runtime-mode release --no-lto --target-dir ci/host_release --no-rbe
+          "$SCCACHE_EXE" --start-server
+          "$SCCACHE_EXE" --zero-stats
+          python3 ./flutter/tools/gn --runtime-mode release --no-lto --target-dir ci/host_release --no-rbe \
+            --gn-args "win_compiler_wrapper=\"$SCCACHE_EXE\""
           ninja -k 0 -C out/ci/host_release flutter/shell/platform/windows:flutter_windows
+          "$SCCACHE_EXE" --show-stats
           df -h
       - uses: actions/upload-artifact@v4
         with:
