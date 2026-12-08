@@ -321,8 +321,15 @@ static bool create_opengl_backing_store(
   backing_store_out->open_gl.framebuffer.user_data = framebuffer;
   backing_store_out->open_gl.framebuffer.name =
       fl_framebuffer_get_id(framebuffer);
+  // A multisample renderbuffer (no texture) is RGBA8 or, for half float
+  // frames, RGBA16F (fl_framebuffer_new_multisample), so the target has to say
+  // so: the frame it is resolved into takes its format from here, and GLES
+  // won't blit between fixed point and float formats.
+  GLint renderbuffer_format =
+      sized_format == GL_RGBA16F ? GL_RGBA16F : GL_RGBA8;
   backing_store_out->open_gl.framebuffer.target =
-      fl_framebuffer_get_texture_id(framebuffer) != 0 ? sized_format : GL_RGBA8;
+      fl_framebuffer_get_texture_id(framebuffer) != 0 ? sized_format
+                                                      : renderbuffer_format;
   backing_store_out->open_gl.framebuffer.destruction_callback = [](void* p) {
     // Backing store destroyed in fl_compositor_opengl_collect_backing_store(),
     // set on FlutterCompositor.collect_backing_store_callback during engine
