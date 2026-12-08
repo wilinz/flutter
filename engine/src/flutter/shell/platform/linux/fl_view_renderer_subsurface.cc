@@ -52,6 +52,9 @@ struct _FlViewRendererSubsurface {
   // GL_RGBA16F).
   GLint framebuffer_format;
 
+  // Frames presented, counted only when FLUTTER_LINUX_SUBSURFACE_DEBUG is set.
+  guint debug_frame;
+
   // Task runner used to wait for frames while resizing.
   FlTaskRunner* task_runner;
 
@@ -77,6 +80,40 @@ struct _FlViewRendererSubsurface {
 G_DEFINE_TYPE(FlViewRendererSubsurface,
               fl_view_renderer_subsurface,
               fl_view_renderer_get_type())
+
+// Logs the pixel at (x, y) of [framebuffer] for FLUTTER_LINUX_SUBSURFACE_DEBUG,
+// read in the framebuffer's preferred format, and its completeness.
+static void debug_read_framebuffer(const char* what,
+                                   GLuint framebuffer,
+                                   GLint x,
+                                   GLint y) {
+  GLint saved_read_framebuffer_binding;
+  glGetIntegerv(GL_READ_FRAMEBUFFER_BINDING, &saved_read_framebuffer_binding);
+  glBindFramebuffer(GL_READ_FRAMEBUFFER, framebuffer);
+  GLenum status = glCheckFramebufferStatus(GL_READ_FRAMEBUFFER);
+  GLint format = GL_RGBA, type = GL_UNSIGNED_BYTE;
+  glGetIntegerv(GL_IMPLEMENTATION_COLOR_READ_FORMAT, &format);
+  glGetIntegerv(GL_IMPLEMENTATION_COLOR_READ_TYPE, &type);
+  guint8 bytes[16] = {};
+  glReadPixels(x, y, 1, 1, format, type, bytes);
+  GLenum error = glGetError();
+  // Half float or float framebuffers are also read as floats, which every
+  // float colour buffer supports, so the values are readable whatever the
+  // implementation prefers.
+  GLfloat floats[4] = {};
+  if (type == GL_HALF_FLOAT || type == GL_FLOAT) {
+    glReadPixels(x, y, 1, 1, GL_RGBA, GL_FLOAT, floats);
+    glGetError();
+  }
+  g_message(
+      "subsurface: %s fbo %u status 0x%x pixel (%d,%d) format 0x%x type 0x%x "
+      "= %02x%02x%02x%02x %02x%02x%02x%02x float %.3f %.3f %.3f %.3f%s",
+      what, framebuffer, status, x, y, format, type, bytes[0], bytes[1],
+      bytes[2], bytes[3], bytes[4], bytes[5], bytes[6], bytes[7], floats[0],
+      floats[1], floats[2], floats[3],
+      error != GL_NO_ERROR ? " (read failed)" : "");
+  glBindFramebuffer(GL_READ_FRAMEBUFFER, saved_read_framebuffer_binding);
+}
 
 // Get the size of the current frame in pixels. The size is zero if there is no
 // frame yet. Must be called with the frame mutex held.
@@ -499,6 +536,35 @@ static void fl_view_renderer_subsurface_present_layers(
       self->framebuffer_format = general_format;
     }
 
+    gboolean debug = FALSE;
+    if (g_getenv("FLUTTER_LINUX_SUBSURFACE_DEBUG") != nullptr) {
+      self->debug_frame++;
+      debug = self->debug_frame <= 3 || self->debug_frame == 60 ||
+              self->debug_frame == 240;
+    }
+    if (debug) {
+      while (glGetError() != GL_NO_ERROR) {
+      }
+      g_message("subsurface: frame %u, %zu layers, %zux%zu, format 0x%x",
+                self->debug_frame, layers_count, width, height, general_format);
+      for (size_t i = 0; i < layers_count; i++) {
+        const FlutterLayer* layer = layers[i];
+        if (layer == nullptr ||
+            layer->type != kFlutterLayerContentTypeBackingStore ||
+            layer->backing_store == nullptr ||
+            layer->backing_store->type != kFlutterBackingStoreTypeOpenGL) {
+          g_message("subsurface: layer %zu is not an OpenGL backing store", i);
+          continue;
+        }
+        const FlutterOpenGLFramebuffer* fb =
+            &layer->backing_store->open_gl.framebuffer;
+        debug_read_framebuffer("layer", fb->name, layer->size.width / 2,
+                               layer->size.height / 2);
+        g_message("subsurface: layer %zu target 0x%x at %.0f,%.0f", i,
+                  fb->target, layer->offset.x, layer->offset.y);
+      }
+    }
+
     // Bind the target framebuffer so the compositor draws into it.
     GLint saved_draw_framebuffer_binding;
     glGetIntegerv(GL_DRAW_FRAMEBUFFER_BINDING, &saved_draw_framebuffer_binding);
@@ -509,6 +575,16 @@ static void fl_view_renderer_subsurface_present_layers(
                                           layers_count);
 
     glBindFramebuffer(GL_DRAW_FRAMEBUFFER, saved_draw_framebuffer_binding);
+
+    if (debug) {
+      GLenum error = glGetError();
+      if (error != GL_NO_ERROR) {
+        g_message("subsurface: GL error 0x%x after compositing", error);
+      }
+      debug_read_framebuffer("composited frame",
+                             fl_framebuffer_get_id(self->framebuffer),
+                             width / 2, height / 2);
+    }
   }
 
   // The frame is presented below using the subsurface's own OpenGL context.
