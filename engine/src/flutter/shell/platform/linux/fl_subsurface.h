@@ -22,6 +22,8 @@ G_DECLARE_FINAL_TYPE(FlSubsurface, fl_subsurface, FL, SUBSURFACE, GObject)
  * @display: the Wayland display, used to wait for image descriptions.
  * @manager: the color manager, or %NULL to leave the surface untagged.
  * @can_set_luminances: %TRUE if the compositor accepts set_luminances.
+ * @can_extend_target: %TRUE if the compositor accepts a mastering luminance
+ *   (target volume) beyond the primary color volume.
  * @render_intent: the wp_color_manager_v1 render intent to use.
  *
  * Color management used to present extended linear sRGB content.
@@ -30,6 +32,7 @@ typedef struct {
   struct wl_display* display;
   struct wp_color_manager_v1* manager;
   gboolean can_set_luminances;
+  gboolean can_extend_target;
   guint32 render_intent;
 } FlSubsurfaceColorManagement;
 

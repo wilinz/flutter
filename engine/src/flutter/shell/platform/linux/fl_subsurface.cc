@@ -35,6 +35,7 @@ struct _FlSubsurface {
   struct wp_color_management_surface_v1* color_surface;
   struct wp_color_management_surface_feedback_v1* feedback;
   gboolean can_set_luminances;
+  gboolean can_extend_target;
   uint32_t render_intent;
 
   // The image description set on the surface, NULL when untagged, and the
@@ -231,6 +232,7 @@ FlSubsurface* fl_subsurface_new(
   if (color_management != nullptr && color_management->manager != nullptr) {
     self->display = color_management->display;
     self->can_set_luminances = color_management->can_set_luminances;
+    self->can_extend_target = color_management->can_extend_target;
     self->render_intent = color_management->render_intent;
     self->queue = wl_display_create_queue(self->display);
     self->manager_wrapper = static_cast<struct wp_color_manager_v1*>(
@@ -271,8 +273,10 @@ gboolean fl_subsurface_set_extended_range(FlSubsurface* self,
     return TRUE;
   }
 
-  // Without set_luminances the primary volume ends at reference white.
-  if (!self->can_set_luminances || headroom < 1.0) {
+  // Values above 1.0 show only where the target volume may exceed the primary
+  // volume; elsewhere they are clipped at reference white.
+  if (!self->can_set_luminances || !self->can_extend_target ||
+      headroom < 1.0) {
     headroom = 1.0;
   }
   if (self->description != nullptr &&
@@ -287,10 +291,18 @@ gboolean fl_subsurface_set_extended_range(FlSubsurface* self,
   wp_image_description_creator_params_v1_set_primaries_named(
       creator, WP_COLOR_MANAGER_V1_PRIMARIES_SRGB);
   if (self->can_set_luminances) {
+    // The primary volume ends at reference white: with ext_linear, 1.0 is
+    // max_lum, so 1.0 is SDR white as in scRGB. A max_lum of reference *
+    // headroom made 1.0 (all SDR content, the UI included) that much brighter
+    // than reference white and left nothing above it for highlights.
     wp_image_description_creator_params_v1_set_luminances(
+        creator, kMinLuminance, kReferenceLuminance, kReferenceLuminance);
+  }
+  if (self->can_extend_target && headroom > 1.0) {
+    // Highlights above 1.0 reach reference * headroom (the target volume).
+    wp_image_description_creator_params_v1_set_mastering_luminance(
         creator, kMinLuminance,
-        static_cast<uint32_t>(std::lround(kReferenceLuminance * headroom)),
-        kReferenceLuminance);
+        static_cast<uint32_t>(std::lround(kReferenceLuminance * headroom)));
   }
   struct wp_image_description_v1* description =
       wp_image_description_creator_params_v1_create(creator);
@@ -309,7 +321,8 @@ gboolean fl_subsurface_set_extended_range(FlSubsurface* self,
 double fl_subsurface_get_headroom(FlSubsurface* self) {
   g_return_val_if_fail(FL_IS_SUBSURFACE(self), 1.0);
 
-  if (self->feedback == nullptr || !self->can_set_luminances) {
+  if (self->feedback == nullptr || !self->can_set_luminances ||
+      !self->can_extend_target) {
     return 1.0;
   }
 

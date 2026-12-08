@@ -29,6 +29,8 @@ struct _FlWaylandDisplay {
   // Color manager capabilities needed to present extended linear sRGB.
   gboolean has_parametric;
   gboolean has_set_luminances;
+  gboolean has_mastering;
+  gboolean has_extended_target;
   gboolean has_ext_linear;
   gboolean has_srgb_primaries;
   gboolean has_perceptual;
@@ -57,6 +59,11 @@ static void color_manager_supported_feature(void* data,
     self->has_parametric = TRUE;
   } else if (feature == WP_COLOR_MANAGER_V1_FEATURE_SET_LUMINANCES) {
     self->has_set_luminances = TRUE;
+  } else if (feature ==
+             WP_COLOR_MANAGER_V1_FEATURE_SET_MASTERING_DISPLAY_PRIMARIES) {
+    self->has_mastering = TRUE;
+  } else if (feature == WP_COLOR_MANAGER_V1_FEATURE_EXTENDED_TARGET_VOLUME) {
+    self->has_extended_target = TRUE;
   }
 }
 
@@ -201,6 +208,8 @@ FlSubsurface* fl_wayland_display_create_subsurface(
     color_management.display = self->wl_display;
     color_management.manager = self->color_manager;
     color_management.can_set_luminances = self->has_set_luminances;
+    color_management.can_extend_target =
+        self->has_mastering && self->has_extended_target;
     // Relative colorimetric keeps the reference white anchored without tone
     // mapping; perceptual is the fallback every compositor supports.
     color_management.render_intent =
