@@ -102,6 +102,18 @@ struct _FlTextureGLClass {
                        GError** error);
 };
 
+/**
+ * fl_texture_gl_set_format:
+ * @texture: an #FlTextureGL.
+ * @format: the sized internal format of the textures populate hands out:
+ * GL_RGBA8 (the default) or GL_RGBA16F (half-float, composited as extended
+ * range where the view presents extended range).
+ *
+ * Sets the format reported with the textures this object populates. May be
+ * called from within populate; it applies to the texture populate returns.
+ */
+void fl_texture_gl_set_format(FlTextureGL* texture, uint32_t format);
+
 G_END_DECLS
 
 #endif  // FLUTTER_SHELL_PLATFORM_LINUX_PUBLIC_FLUTTER_LINUX_FL_TEXTURE_GL_H_

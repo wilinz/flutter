@@ -11,7 +11,12 @@
 
 typedef struct {
   int64_t id;
+  // Sized internal format reported to the compositor (GL_RGBA8 by default).
+  uint32_t format;
 } FlTextureGLPrivate;
+
+// GL_RGBA16F as the embedder reads it (GLES2/gl2ext.h GL_RGBA16F_EXT).
+static constexpr uint32_t kRgba16F = 0x881A;
 
 static void fl_texture_gl_texture_iface_init(FlTextureInterface* iface);
 
@@ -45,7 +50,20 @@ static void fl_texture_gl_texture_iface_init(FlTextureInterface* iface) {
 
 static void fl_texture_gl_class_init(FlTextureGLClass* klass) {}
 
-static void fl_texture_gl_init(FlTextureGL* self) {}
+static void fl_texture_gl_init(FlTextureGL* self) {
+  FlTextureGLPrivate* priv = reinterpret_cast<FlTextureGLPrivate*>(
+      fl_texture_gl_get_instance_private(self));
+  priv->format = GL_RGBA8;
+}
+
+G_MODULE_EXPORT void fl_texture_gl_set_format(FlTextureGL* self,
+                                              uint32_t format) {
+  g_return_if_fail(FL_IS_TEXTURE_GL(self));
+  g_return_if_fail(format == GL_RGBA8 || format == kRgba16F);
+  FlTextureGLPrivate* priv = reinterpret_cast<FlTextureGLPrivate*>(
+      fl_texture_gl_get_instance_private(self));
+  priv->format = format;
+}
 
 gboolean fl_texture_gl_populate(FlTextureGL* self,
                                 uint32_t width,
@@ -60,7 +78,9 @@ gboolean fl_texture_gl_populate(FlTextureGL* self,
 
   opengl_texture->target = target;
   opengl_texture->name = name;
-  opengl_texture->format = GL_RGBA8;
+  FlTextureGLPrivate* priv = reinterpret_cast<FlTextureGLPrivate*>(
+      fl_texture_gl_get_instance_private(self));
+  opengl_texture->format = priv->format;
   opengl_texture->destruction_callback = nullptr;
   opengl_texture->user_data = nullptr;
   opengl_texture->width = width;
