@@ -48,6 +48,10 @@ struct _FlViewRendererSubsurface {
   // Framebuffer the current frame is composited into.
   FlFramebuffer* framebuffer;
 
+  // Format [framebuffer] was created with (GL_RGBA, GL_BGRA_EXT or
+  // GL_RGBA16F).
+  GLint framebuffer_format;
+
   // Task runner used to wait for frames while resizing.
   FlTaskRunner* task_runner;
 
@@ -472,17 +476,27 @@ static void fl_view_renderer_subsurface_present_layers(
   }
 
   if (width > 0 && height > 0) {
-    // Recreate the framebuffer if the frame size has changed. The subsurface's
-    // EGL context shares resources with the engine, so the frame texture is
-    // read directly and doesn't need to be shareable or copied via CPU memory.
+    // Recreate the framebuffer if the frame size or format has changed. The
+    // format changes when the view starts or stops presenting extended range:
+    // the first frames are rendered before the window surface exists, in eight
+    // bits, and later ones in half float. Layers can't be blitted between fixed
+    // point and float formats, so keeping the old framebuffer would leave the
+    // frame empty. A frame without layers keeps the current format. The
+    // subsurface's EGL context shares resources with the engine, so the frame
+    // texture is read directly and doesn't need to be shareable or copied via
+    // CPU memory.
+    GLint general_format =
+        layers_count > 0
+            ? fl_compositor_opengl_get_frame_format(layers, layers_count)
+            : self->framebuffer_format;
     if (self->framebuffer == nullptr ||
         fl_framebuffer_get_width(self->framebuffer) != width ||
-        fl_framebuffer_get_height(self->framebuffer) != height) {
-      GLint general_format =
-          fl_compositor_opengl_get_frame_format(layers, layers_count);
+        fl_framebuffer_get_height(self->framebuffer) != height ||
+        self->framebuffer_format != general_format) {
       g_clear_object(&self->framebuffer);
       self->framebuffer =
           fl_framebuffer_new(general_format, width, height, FALSE);
+      self->framebuffer_format = general_format;
     }
 
     // Bind the target framebuffer so the compositor draws into it.
@@ -518,8 +532,7 @@ static void fl_view_renderer_subsurface_present_layers(
     // while extended range presentation is enabled. Impeller renders them
     // gamma-encoded, Skia linear.
     FlSubsurfaceFrameEncoding encoding = FL_SUBSURFACE_FRAME_ENCODING_SRGB;
-    if (fl_compositor_opengl_get_frame_format(layers, layers_count) ==
-        GL_RGBA16F) {
+    if (self->framebuffer_format == GL_RGBA16F) {
       encoding = fl_engine_get_enable_impeller(self->engine)
                      ? FL_SUBSURFACE_FRAME_ENCODING_EXTENDED_SRGB
                      : FL_SUBSURFACE_FRAME_ENCODING_LINEAR;
