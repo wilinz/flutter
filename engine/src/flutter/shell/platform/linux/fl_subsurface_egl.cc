@@ -40,12 +40,18 @@ struct _FlSubsurfaceEGL {
   // window surface. When FALSE the frame is drawn with [shader] instead.
   gboolean can_blit;
 
+  // TRUE if the window surface is half float. Fixed for the surface's life,
+  // unlike [extended_range], which drops when tagging fails. Eight-bit frames
+  // cannot be blitted onto it (GLES forbids fixed to float blits) and are
+  // drawn with [shader].
+  gboolean float_surface;
+
   // Framebuffer used to read the engine's frame texture. Created lazily on the
   // first present and reused for subsequent frames. Only used when [can_blit].
   GLuint read_framebuffer;
 
-  // Shader used to draw the engine frame when glBlitFramebuffer is unavailable.
-  // NULL when [can_blit].
+  // Shader used to draw the engine frame when glBlitFramebuffer is unavailable
+  // or the window surface is half float. NULL otherwise.
   FlCompositorOpenGLShader* shader;
 
   // Shader that decodes gamma-encoded half float frames to linear. Only
@@ -182,6 +188,7 @@ static void setup(FlSubsurfaceEGL* self,
     return;
   }
   g_atomic_int_set(&self->extended_range, extended_range);
+  self->float_surface = extended_range;
 
   wl_surface_set_buffer_scale(surface, scale);
 
@@ -195,7 +202,7 @@ static void setup(FlSubsurfaceEGL* self,
   self->can_blit = fl_opengl_manager_can_blit(self->opengl_manager);
   eglMakeCurrent(egl_display, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT);
 
-  if (!self->can_blit) {
+  if (!self->can_blit || self->float_surface) {
     // The shader is created in the engine's context, which the subsurface
     // context shares, so its program and buffers are usable when the subsurface
     // context is current.
@@ -355,7 +362,9 @@ void fl_subsurface_egl_present(FlSubsurfaceEGL* self,
   if (encoding == FL_SUBSURFACE_FRAME_ENCODING_EXTENDED_SRGB &&
       self->decode_shader != nullptr) {
     draw_shader = self->decode_shader;
-  } else if (!self->can_blit) {
+  } else if (!self->can_blit || self->float_surface) {
+    // A half float window surface takes no blit from an eight-bit or linear
+    // frame texture of another format class, so those are drawn too.
     draw_shader = self->shader;
   }
 
@@ -374,13 +383,14 @@ void fl_subsurface_egl_present(FlSubsurfaceEGL* self,
                       dst_y0 + frame_height, GL_COLOR_BUFFER_BIT, GL_NEAREST);
   } else {
     // Draw the frame texture as a fullscreen quad, when glBlitFramebuffer is
-    // unavailable or the frame has to be decoded.
+    // unavailable, the window surface is half float or the frame has to be
+    // decoded.
     glBindFramebuffer(GL_FRAMEBUFFER, 0);
     glDisable(GL_BLEND);
     glViewport(0, dst_y0, frame_width, frame_height);
     fl_compositor_opengl_shader_use(draw_shader);
-    fl_compositor_opengl_shader_set_offset(self->shader, 0, 0);
-    fl_compositor_opengl_shader_set_scale(self->shader, 1, 1);
+    fl_compositor_opengl_shader_set_offset(draw_shader, 0, 0);
+    fl_compositor_opengl_shader_set_scale(draw_shader, 1, 1);
     glBindTexture(GL_TEXTURE_2D, texture_id);
     glDrawArrays(GL_TRIANGLES, 0, 6);
   }
