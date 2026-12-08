@@ -47,7 +47,8 @@ struct _FlSubsurfaceEGL {
   gboolean float_surface;
 
   // Framebuffer used to read the engine's frame texture. Created lazily on the
-  // first present and reused for subsequent frames. Only used when [can_blit].
+  // first present and reused for subsequent frames. Only used when [can_blit]
+  // and the window surface is not half float.
   GLuint read_framebuffer;
 
   // Shader used to draw the engine frame when glBlitFramebuffer is unavailable
@@ -73,6 +74,9 @@ struct _FlSubsurfaceEGL {
   // so the size is tracked here instead.
   size_t buffer_width;
   size_t buffer_height;
+
+  // Presents still to log when FLUTTER_LINUX_SUBSURFACE_DEBUG is set.
+  int debug_presents;
 };
 
 G_DEFINE_TYPE(FlSubsurfaceEGL, fl_subsurface_egl, G_TYPE_OBJECT)
@@ -83,6 +87,41 @@ G_DEFINE_TYPE(FlSubsurfaceEGL, fl_subsurface_egl, G_TYPE_OBJECT)
 // e.g. a single pixel frame on a display with a scale of two.
 static size_t round_to_scale(size_t size, gint scale) {
   return ((size + scale - 1) / scale) * scale;
+}
+
+// FLUTTER_LINUX_SUBSURFACE_DEBUG=1 logs GL state and pixels for the first few
+// presents; FLUTTER_LINUX_SUBSURFACE_NO_F16=1 keeps the eight-bit window
+// surface. Both are for diagnosing presentation on a given driver.
+static gboolean env_flag(const char* name) {
+  const gchar* value = g_getenv(name);
+  return value != nullptr && g_strcmp0(value, "0") != 0;
+}
+
+static constexpr int kDebugPresents = 3;
+
+// Logs the pending GL error, if any, after [what].
+static void debug_gl_error(const char* what) {
+  GLenum error = glGetError();
+  if (error != GL_NO_ERROR) {
+    g_message("subsurface: GL error 0x%x after %s", error, what);
+  }
+}
+
+// Logs the pixel at (x, y) of the bound read framebuffer in the
+// implementation's preferred read format.
+static void debug_read_pixel(const char* what, GLint x, GLint y) {
+  GLint format = GL_RGBA, type = GL_UNSIGNED_BYTE;
+  glGetIntegerv(GL_IMPLEMENTATION_COLOR_READ_FORMAT, &format);
+  glGetIntegerv(GL_IMPLEMENTATION_COLOR_READ_TYPE, &type);
+  guint8 pixel[16] = {};
+  glReadPixels(x, y, 1, 1, format, type, pixel);
+  GLenum error = glGetError();
+  g_autofree gchar* hex = g_strdup_printf(
+      "%02x%02x%02x%02x %02x%02x%02x%02x", pixel[0], pixel[1], pixel[2],
+      pixel[3], pixel[4], pixel[5], pixel[6], pixel[7]);
+  g_message("subsurface: %s pixel (%d,%d) format 0x%x type 0x%x = %s%s", what,
+            x, y, format, type, hex,
+            error != GL_NO_ERROR ? " (read failed)" : "");
 }
 
 // Gets the EGL display the engine renders to. The subsurface shares this
@@ -147,6 +186,7 @@ static void setup(FlSubsurfaceEGL* self,
   EGLint num_config;
   gboolean extended_range = FALSE;
   if (fl_subsurface_supports_extended_range(self->subsurface) &&
+      !env_flag("FLUTTER_LINUX_SUBSURFACE_NO_F16") &&
       epoxy_has_egl_extension(egl_display, "EGL_EXT_pixel_format_float") &&
       eglChooseConfig(egl_display, f16_config_attributes, &egl_config, 1,
                       &num_config) &&
@@ -200,6 +240,13 @@ static void setup(FlSubsurfaceEGL* self,
   // frame to the window surface; if not, fall back to compositing the frame
   // with a shader, matching the OpenGL renderer.
   self->can_blit = fl_opengl_manager_can_blit(self->opengl_manager);
+  if (env_flag("FLUTTER_LINUX_SUBSURFACE_DEBUG")) {
+    self->debug_presents = kDebugPresents;
+    g_message("subsurface: %s window surface, can_blit %d, GL %s, renderer %s",
+              extended_range ? "half float" : "eight-bit", self->can_blit,
+              reinterpret_cast<const char*>(glGetString(GL_VERSION)),
+              reinterpret_cast<const char*>(glGetString(GL_RENDERER)));
+  }
   eglMakeCurrent(egl_display, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT);
 
   if (!self->can_blit || self->float_surface) {
@@ -359,13 +406,41 @@ void fl_subsurface_egl_present(FlSubsurfaceEGL* self,
   // frame texture can be read directly without using EGLImage.
   // Gamma-encoded half float frames are decoded to linear while drawing.
   FlCompositorOpenGLShader* draw_shader = nullptr;
+  // Once tagging failed the buffer is read as sRGB, so a gamma-encoded frame is
+  // drawn as it is rather than decoded to linear (which would show it dark).
   if (encoding == FL_SUBSURFACE_FRAME_ENCODING_EXTENDED_SRGB &&
-      self->decode_shader != nullptr) {
+      self->decode_shader != nullptr &&
+      g_atomic_int_get(&self->extended_range)) {
     draw_shader = self->decode_shader;
   } else if (!self->can_blit || self->float_surface) {
     // A half float window surface takes no blit from an eight-bit or linear
     // frame texture of another format class, so those are drawn too.
     draw_shader = self->shader;
+  }
+
+  gboolean debug = self->debug_presents > 0;
+  if (debug) {
+    self->debug_presents--;
+    while (glGetError() != GL_NO_ERROR) {
+    }
+    g_message("subsurface: present %dx%d into %zux%zu at y %d, %s, texture %u",
+              frame_width, frame_height, self->buffer_width,
+              self->buffer_height, dst_y0,
+              draw_shader == nullptr        ? "blit"
+              : draw_shader == self->shader ? "shader"
+                                            : "decode shader",
+              texture_id);
+    GLuint debug_framebuffer = 0;
+    glGenFramebuffers(1, &debug_framebuffer);
+    glBindFramebuffer(GL_READ_FRAMEBUFFER, debug_framebuffer);
+    glFramebufferTexture2D(GL_READ_FRAMEBUFFER, GL_COLOR_ATTACHMENT0,
+                           GL_TEXTURE_2D, texture_id, 0);
+    g_message("subsurface: frame texture framebuffer status 0x%x",
+              glCheckFramebufferStatus(GL_READ_FRAMEBUFFER));
+    debug_read_pixel("frame texture", frame_width / 2, frame_height / 2);
+    glBindFramebuffer(GL_READ_FRAMEBUFFER, 0);
+    glDeleteFramebuffers(1, &debug_framebuffer);
+    debug_gl_error("reading the frame texture");
   }
 
   if (draw_shader == nullptr) {
@@ -393,6 +468,12 @@ void fl_subsurface_egl_present(FlSubsurfaceEGL* self,
     fl_compositor_opengl_shader_set_scale(draw_shader, 1, 1);
     glBindTexture(GL_TEXTURE_2D, texture_id);
     glDrawArrays(GL_TRIANGLES, 0, 6);
+  }
+  if (debug) {
+    debug_gl_error("drawing the frame");
+    glBindFramebuffer(GL_READ_FRAMEBUFFER, 0);
+    debug_read_pixel("window surface", frame_width / 2,
+                     dst_y0 + frame_height / 2);
   }
   // Tag the buffer by what the frame holds: linear values from a half float
   // frame, gamma-encoded sRGB otherwise. The tag is applied by the commit in
