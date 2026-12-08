@@ -341,6 +341,27 @@ jobs:
             flutter/engine/src/out/ci/host_release_desktop/libflutter_linux_gtk.so
             flutter/engine/src/out/ci/host_release_desktop/flutter_linux/**
           if-no-files-found: error
+      # Debug and profile too: a Linux app is pinned to this engine in every mode (it calls the
+      # engine-only fl_texture_gl_set_format), and the stock library would leave that symbol undefined.
+      - name: Build (debug, profile)
+        working-directory: flutter/engine/src
+        run: |
+          for mode in debug profile; do
+            ./flutter/tools/gn --runtime-mode $mode --enable-fontconfig --prebuilt-dart-sdk --no-lto \
+              --target-dir ci/host_${mode}_desktop --no-rbe
+            ninja -k 0 -C out/ci/host_${mode}_desktop flutter/shell/platform/linux:flutter_gtk
+          done
+          df -h /
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Flutter-linux-debug-${{ github.sha }}
+          path: flutter/engine/src/out/ci/host_debug_desktop/libflutter_linux_gtk.so
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Flutter-linux-profile-${{ github.sha }}
+          path: flutter/engine/src/out/ci/host_profile_desktop/libflutter_linux_gtk.so
+          if-no-files-found: error
 
   android:
     if: ${{ inputs.only == '' || inputs.only == null || inputs.only == 'android' }}
